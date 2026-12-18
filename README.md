@@ -31,6 +31,9 @@ For auto-restart on file changes during development: `npm run dev`
 | GET | `/api/questions/game?category=IPL&difficulty=medium` | Returns the **full** question pool in `{ id, cat, q, opts: [4 strings], ans: "correct text" }` shape — kept for admin/debug use |
 | POST | `/api/questions/session` | Body: `{ "excludeIds": [1,2,3,...], "count": 400 }` → a random batch (same shape as `/game`) excluding those IDs. **This is what the frontend actually uses now** — smaller payload than fetching all 1000, and excluding a device's already-correctly-answered IDs (via localStorage) is what makes "never repeat" hold across sessions, not just within one sitting |
 | POST | `/api/answer` | Body: `{ "questionId": 1, "selected": "c" }` → `{ correct, correctOption, correctText }` |
+| GET | `/api/leaderboard?scope=daily\|weekly\|alltime` | Top 50 + total player count + the caller's own rank (send `Authorization: Bearer <Firebase ID token>` to get `me`). Public otherwise. |
+| POST | `/api/leaderboard/submit` | Login required. Body: `{ matchId, score, correct, wrong, bestStreak }`. The server checks the numbers make sense, then adds them to today / this week / all time. Re-sending the same `matchId` is ignored. |
+| DELETE | `/api/leaderboard/me` | Login required. Removes the caller from every board (used by "Reset my stats"). |
 | GET | `/api/questions?page=1&pageSize=50` | Paginated list **with answers** — for admin/debug use only, don't call this from the quiz client |
 
 ### Example: fetching a 10-question round
@@ -76,5 +79,16 @@ This keeps the correct answer server-side until the user submits a guess — bet
 ## Notes
 
 - `db/cricketiq.db` is generated — it's not meant to be committed if you put this in git (add it to `.gitignore`), since `npm run seed` regenerates it from `questions.json`.
-- CORS is wide open (`app.use(cors())`) since this is a personal/light project. Restrict `origin` in `server.js` before deploying anywhere public.
 - The `node:sqlite` module is still officially "experimental" in Node — stable enough for a project like this, but worth knowing if you ever hit a strange edge case.
+
+## Leaderboard setup (one time)
+
+Scores live in **Firestore**, not SQLite, because Render's free disk is wiped on every restart. The API writes to Firestore with a service account, so browsers can never write scores themselves.
+
+1. Firebase Console → your project → ⚙ **Project settings** → **Service accounts** → **Generate new private key**. A `.json` file downloads. Keep it private: never commit it and never paste it into a chat.
+2. Render → your API service → **Environment** → add a variable named `FIREBASE_SERVICE_ACCOUNT`. Paste the **entire contents** of that JSON file as the value. Save (Render redeploys).
+3. Open `https://api.cricketiq.club/api/leaderboard?scope=daily`. You should see `{"scope":"daily", ...}`. If you see `Leaderboard isn't set up on the server yet`, the variable is missing or malformed (check Render logs for "Leaderboard disabled").
+
+Rules the server enforces: ranking is total points; "today" and "this week" follow India time (resets at midnight IST, weeks start Monday); ties share a rank and are listed in the order players reached the total; a match needs 1+ answers, at most 3 wrong, and a score between 10 and 20 points per correct answer; matches can't be submitted more than once every 8 seconds, or more than 200 a day.
+
+Run the tests with `node --test test/`.
